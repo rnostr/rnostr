@@ -30,7 +30,7 @@ pub fn upper(mut key: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 const MAX_TAG_VALUE_SIZE: usize = 255;
-const DB_VERSION: &str = "4";
+const DB_VERSION: &str = "5";
 
 /// Result of [`Iter::index_pairs`]: the `(created_at, id)` pairs, whether the
 /// scan reached the end of the matches, and the scan stats.
@@ -1163,6 +1163,21 @@ mod tests {
         assert_eq!(
             db.reader().unwrap().get(&db.t_meta, "version").unwrap(),
             Some(b"3".as_slice())
+        );
+    }
+
+    #[test]
+    fn legacy_deletion_tombstones_require_reimport() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Db::open(root.path()).unwrap();
+        db.check_schema().unwrap();
+        let mut writer = db.writer().unwrap();
+        writer.put(&db.t_meta, "version", "4").unwrap();
+        db.commit(writer).unwrap();
+        assert!(matches!(db.check_schema(), Err(Error::VersionMismatch)));
+        assert_eq!(
+            db.reader().unwrap().get(&db.t_meta, "version").unwrap(),
+            Some(b"4".as_slice())
         );
     }
 
