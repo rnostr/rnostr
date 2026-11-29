@@ -466,7 +466,7 @@ mod tests {
                 "rate_limiter": {
                     "enabled": true,
                     "event": [{
-                        "period": 1,
+                        "period": "1h",
                         "limit": 2,
                         "kinds": [1, 2, [100, 200]]
                     }]
