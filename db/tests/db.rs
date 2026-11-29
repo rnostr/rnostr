@@ -469,6 +469,87 @@ pub fn test_events_del_republish() -> Result<()> {
 }
 
 #[test]
+pub fn delegator_deletion_blocks_republish() -> Result<()> {
+    let db = create_db("delegator_deletion_blocks_republish")?;
+    let original: Event = MyEvent {
+        id: id(0, 1),
+        pubkey: author(2),
+        kind: 1000,
+        tags: vec![vec!["delegation".to_owned(), hex::encode(author(1))]],
+        ..Default::default()
+    }
+    .into();
+    let deletion: Event = MyEvent {
+        id: id(0, 2),
+        pubkey: author(1),
+        kind: 5,
+        tags: vec![vec!["e".to_owned(), hex::encode(original.id())]],
+        ..Default::default()
+    }
+    .into();
+    let put = |event: &Event| -> Result<CheckEventResult> {
+        let mut writer = db.writer()?;
+        let result = db.put(&mut writer, event)?;
+        db.commit(writer)?;
+        Ok(result)
+    };
+
+    assert!(matches!(put(&original)?, CheckEventResult::Ok(1)));
+    assert!(matches!(put(&deletion)?, CheckEventResult::Ok(2)));
+    assert!(matches!(put(&original)?, CheckEventResult::Deleted));
+    assert!(db
+        .get::<Event, _, _>(&db.reader()?, original.id())?
+        .is_none());
+    Ok(())
+}
+
+#[test]
+pub fn earlier_delegator_deletion_blocks_event() -> Result<()> {
+    let db = create_db("earlier_delegator_deletion_blocks_event")?;
+    let delegated_event = |event_i| -> Event {
+        MyEvent {
+            id: id(0, event_i),
+            pubkey: author(2),
+            kind: 1000,
+            tags: vec![vec!["delegation".to_owned(), hex::encode(author(1))]],
+            ..Default::default()
+        }
+        .into()
+    };
+    let deletion = |event_i, author_i, target: &Event| -> Event {
+        MyEvent {
+            id: id(0, event_i),
+            pubkey: author(author_i),
+            kind: 5,
+            tags: vec![vec!["e".to_owned(), hex::encode(target.id())]],
+            ..Default::default()
+        }
+        .into()
+    };
+    let put = |event: &Event| -> Result<CheckEventResult> {
+        let mut writer = db.writer()?;
+        let result = db.put(&mut writer, event)?;
+        db.commit(writer)?;
+        Ok(result)
+    };
+
+    let blocked = delegated_event(1);
+    assert!(matches!(
+        put(&deletion(2, 1, &blocked))?,
+        CheckEventResult::Ok(1)
+    ));
+    assert!(matches!(put(&blocked)?, CheckEventResult::Deleted));
+
+    let allowed = delegated_event(3);
+    assert!(matches!(
+        put(&deletion(4, 3, &allowed))?,
+        CheckEventResult::Ok(1)
+    ));
+    assert!(matches!(put(&allowed)?, CheckEventResult::Ok(1)));
+    Ok(())
+}
+
+#[test]
 pub fn test_events_dup() -> Result<()> {
     let db = create_db("test_events_dup")?;
     let prefix = 0;

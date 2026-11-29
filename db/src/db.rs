@@ -434,11 +434,18 @@ impl Db {
             }
         }
 
-        // check deleted in db
-        if writer
+        // Check tombstones written by either identity authorized to delete the event.
+        let deleted_by_author = writer
             .get(&self.t_deletion, concat(event_id, pubkey))?
-            .is_some()
-        {
+            .is_some();
+        let deleted_by_delegator = if let Some(delegator) = event.index().delegator() {
+            writer
+                .get(&self.t_deletion, concat(event_id, delegator))?
+                .is_some()
+        } else {
+            false
+        };
+        if deleted_by_author || deleted_by_delegator {
             return Ok(CheckEventResult::Deleted);
         }
 
