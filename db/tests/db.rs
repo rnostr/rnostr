@@ -469,6 +469,49 @@ pub fn test_events_del_republish() -> Result<()> {
 }
 
 #[test]
+pub fn removed_deletion_drops_tombstone() -> Result<()> {
+    let db = create_db("removed_deletion_drops_tombstone")?;
+    let event = |i, kind, tags: Vec<Vec<String>>| -> Event {
+        MyEvent {
+            id: id(0, i),
+            pubkey: author(1),
+            kind,
+            tags,
+            ..Default::default()
+        }
+        .into()
+    };
+    let del = |i, target| event(i, 5, vec![vec!["e".to_owned(), hex::encode(id(0, target))]]);
+    let put = |e: &Event| -> Result<CheckEventResult> {
+        let mut writer = db.writer()?;
+        let r = db.put(&mut writer, e)?;
+        db.commit(writer)?;
+        Ok(r)
+    };
+    let remove = |i| -> Result<bool> {
+        let mut writer = db.writer()?;
+        let r = db.del(&mut writer, id(0, i))?;
+        db.commit(writer)?;
+        Ok(r)
+    };
+
+    // removing the deletion event lifts the block
+    let original = event(1, 1000, vec![]);
+    assert!(matches!(put(&del(2, 1))?, CheckEventResult::Ok(1)));
+    assert!(matches!(put(&original)?, CheckEventResult::Deleted));
+    assert!(remove(2)?);
+    assert!(matches!(put(&original)?, CheckEventResult::Ok(1)));
+
+    // an older deletion event does not remove the tombstone of a newer one
+    let original = event(3, 1000, vec![]);
+    assert!(matches!(put(&del(4, 3))?, CheckEventResult::Ok(1)));
+    assert!(matches!(put(&del(5, 3))?, CheckEventResult::Ok(1)));
+    assert!(remove(4)?);
+    assert!(matches!(put(&original)?, CheckEventResult::Deleted));
+    Ok(())
+}
+
+#[test]
 pub fn delegator_deletion_blocks_republish() -> Result<()> {
     let db = create_db("delegator_deletion_blocks_republish")?;
     let original: Event = MyEvent {
