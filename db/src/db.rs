@@ -161,6 +161,14 @@ impl Db {
 
         let tagval = concat(uid, kind.to_be_bytes());
         for tag in index_event.tags() {
+            // Drop the tombstone this deletion event wrote, unless a later
+            // deletion event from the same author has taken it over.
+            if kind == 5 && tag.0 == b"e" {
+                let k = concat(&tag.1, pubkey);
+                if writer.get(&self.t_deletion, &k)? == Some(uid) {
+                    writer.del(&self.t_deletion, k, None)?;
+                }
+            }
             writer.del(
                 &self.t_tag,
                 IndexKey::encode_tag(&tag.0, &tag.1, time),
