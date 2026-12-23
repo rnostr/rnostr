@@ -508,6 +508,27 @@ pub fn removed_deletion_drops_tombstone() -> Result<()> {
     assert!(matches!(put(&del(5, 3))?, CheckEventResult::Ok(1)));
     assert!(remove(4)?);
     assert!(matches!(put(&original)?, CheckEventResult::Deleted));
+
+    // Removing the newer deletion first must keep the block until the last one is gone.
+    let original = event(6, 1000, vec![]);
+    assert!(matches!(put(&original)?, CheckEventResult::Ok(1)));
+    // Other references to the same target must not keep this author's block alive.
+    let tags = vec![vec!["e".to_owned(), original.id_str()]];
+    let foreign: Event = MyEvent {
+        id: id(0, 9),
+        pubkey: author(2),
+        kind: 5,
+        tags: tags.clone(),
+        ..Default::default()
+    }
+    .into();
+    db.batch_put([foreign, event(10, 1, tags)])?;
+    assert!(matches!(put(&del(7, 6))?, CheckEventResult::Ok(2)));
+    assert!(matches!(put(&del(8, 6))?, CheckEventResult::Ok(1)));
+    assert!(remove(8)?);
+    assert!(matches!(put(&original)?, CheckEventResult::Deleted));
+    assert!(remove(7)?);
+    assert!(matches!(put(&original)?, CheckEventResult::Ok(1)));
     Ok(())
 }
 

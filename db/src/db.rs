@@ -100,6 +100,30 @@ fn encode_event(event: &Event) -> Result<String> {
 }
 
 impl Db {
+    fn remaining_deletion_uid(
+        &self,
+        writer: &Writer,
+        target: &[u8],
+        pubkey: &[u8; 32],
+    ) -> Result<Option<Vec<u8>>> {
+        let prefix = concat_sep(concat_sep(b"e", target), []);
+        for item in create_iter(writer, &self.t_tag, &prefix, false) {
+            let (key, value) = item?;
+            if !key.starts_with(&prefix) {
+                break;
+            }
+            // Tag index values contain the UID followed by the event kind.
+            let Some(uid) = value.strip_suffix(&5u16.to_be_bytes()) else {
+                continue;
+            };
+            let index = decode_event_index(writer.get(&self.t_index, uid)?)?;
+            if index.is_some_and(|event| event.pubkey() == pubkey) {
+                return Ok(Some(uid.to_vec()));
+            }
+        }
+        Ok(None)
+    }
+
     fn del_event(&self, writer: &mut Writer, event: &Event, uid: &[u8]) -> Result<(), Error> {
         let index_event = event.index();
         let time = index_event.created_at();
@@ -161,19 +185,22 @@ impl Db {
 
         let tagval = concat(uid, kind.to_be_bytes());
         for tag in index_event.tags() {
-            // Drop the tombstone this deletion event wrote, unless a later
-            // deletion event from the same author has taken it over.
-            if kind == 5 && tag.0 == b"e" {
-                let k = concat(&tag.1, pubkey);
-                if writer.get(&self.t_deletion, &k)? == Some(uid) {
-                    writer.del(&self.t_deletion, k, None)?;
-                }
-            }
             writer.del(
                 &self.t_tag,
                 IndexKey::encode_tag(&tag.0, &tag.1, time),
                 Some(&tagval),
             )?;
+            // Reassign the tombstone only after removing this event from the tag index.
+            if kind == 5 && tag.0 == b"e" {
+                let k = concat(&tag.1, pubkey);
+                if writer.get(&self.t_deletion, &k)? == Some(uid) {
+                    if let Some(other) = self.remaining_deletion_uid(writer, &tag.1, pubkey)? {
+                        writer.put(&self.t_deletion, k, other)?;
+                    } else {
+                        writer.del(&self.t_deletion, k, None)?;
+                    }
+                }
+            }
         }
 
         // replacement index
