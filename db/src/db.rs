@@ -75,13 +75,13 @@ fn u16_from_bytes(bytes: &[u8]) -> Result<u16, Error> {
     Ok(u16::from_be_bytes(bytes.try_into()?))
 }
 
-// Get the latest seq from db
-fn latest_seq(db: &Lmdb, tree: &Tree) -> Result<u64, Error> {
+// Db::put uses fetch_add, so the counter must start at the next unused key.
+fn next_seq(db: &Lmdb, tree: &Tree) -> Result<u64, Error> {
     let txn = db.reader()?;
     let mut iter = txn.iter_from(tree, Bound::Unbounded::<Vec<u8>>, true);
     if let Some(item) = iter.next() {
         let (k, _) = item?;
-        u64_from_bytes(k)
+        Ok(u64_from_bytes(k)? + 1)
     } else {
         Ok(0)
     }
@@ -388,7 +388,7 @@ impl Db {
         let t_meta = inner.open_tree(Some("t_meta"), default_opts)?;
 
         Ok(Self {
-            seq: Arc::new(AtomicU64::new(latest_seq(&inner, &t_data)?)),
+            seq: Arc::new(AtomicU64::new(next_seq(&inner, &t_data)?)),
             t_data,
             t_meta,
             t_index: inner.open_tree(Some("t_index"), integer_default_opts)?,
@@ -1158,6 +1158,35 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_put_after_reopen_preserves_existing_events() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let event = |n: u8| {
+            Event::new(
+                [n; 32],
+                [9; 32],
+                n.into(),
+                1,
+                vec![],
+                format!("event {n}"),
+                [0; 64],
+            )
+        };
+        {
+            let db = Db::open(root.path())?;
+            db.batch_put([event(1)?, event(2)?])?;
+        }
+
+        let db = Db::open(root.path())?;
+        db.batch_put([event(3)?])?;
+        let reader = db.reader()?;
+        for n in 1..=3 {
+            let stored: Event = db.get(&reader, [n; 32])?.unwrap();
+            assert_eq!(stored.content(), &format!("event {n}"));
+        }
+        Ok(())
+    }
 
     #[test]
     fn legacy_replacement_schema_requires_reimport() {
